@@ -1,0 +1,80 @@
+name: build-system-apfs
+
+on:
+  workflow_dispatch:
+    inputs:
+      hakios_ref:
+        description: HakiOS commit to build the userland from
+        required: true
+        default: a962798418fa1ebaa06554a69955803860907c6b
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/share/swift || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 7zip
+          (command -v 7z || command -v 7zz) && df -h /
+
+      - name: Clone HakiOS
+        run: |
+          git clone https://github.com/oosexgang/hakios-xnu-kernel.git hakios
+          cd hakios
+          git checkout "${{ inputs.hakios_ref }}"
+          git log -1 --oneline
+
+      - name: Fetch iOS 16.5 files (4.7GB rootfs + 2.7GB cryptex)
+        working-directory: hakios
+        run: |
+          bash ios165/fetch.sh
+          rm -f ios165/*.dmg
+          df -h /
+
+      - name: Build system.apfs
+        working-directory: hakios
+        run: |
+          PREBUILT=1 SYSTEM=1 bash userland/build.sh
+          ls -lh userland/system.apfs
+          sha256sum userland/system.apfs | tee userland/system.apfs.sha256
+          df -h /
+
+      - name: Split for artifact limits
+        working-directory: hakios
+        run: |
+          split -b 1800M userland/system.apfs system.apfs.part.
+          sha256sum system.apfs.part.* | tee system.apfs.part.sha256
+          ls -lh system.apfs.part.*
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: system-apfs
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            hakios/system.apfs.part.*
+            hakios/system.apfs.part.sha256
+            hakios/userland/system.apfs.sha256
+
+      - name: Summary
+        run: |
+          {
+            echo "## system.apfs built"
+            echo '```'
+            cat hakios/system.apfs.part.sha256
+            echo '```'
+            echo "Download the parts, then: cat system.apfs.part.* > system.apfs"
+          } >> "$GITHUB_STEP_SUMMARY"
