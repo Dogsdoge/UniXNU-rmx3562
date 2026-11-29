@@ -36,6 +36,21 @@ jobs:
           git checkout "${{ inputs.hakios_ref }}"
           git log -1 --oneline
 
+      - name: Patch build.sh for PREBUILT mode (upstream cp bug)
+        working-directory: hakios
+        run: |
+          python3 - <<'EOF'
+          p = "userland/build.sh"
+          s = open(p).read()
+          old = "cp obj/hello_dyn obj/svc_test obj/surf_test obj/rwtouch obj/cputop obj/nullxpc obj/mg_test root/bin/"
+          assert s.count(old) == 1, "the line this patch fixes is not there exactly once; upstream build.sh changed"
+          new = ("for f in hello_dyn svc_test surf_test rwtouch cputop nullxpc mg_test; do\n"
+                 "\t\tif [ -f obj/$f ]; then cp obj/$f root/bin/; fi\n"
+                 "\tdone")
+          open(p, "w").write(s.replace(old, new))
+          EOF
+          grep -n -A2 'for f in hello_dyn' userland/build.sh
+
       - name: Fetch iOS 16.5 files (4.7GB rootfs + 2.7GB cryptex)
         working-directory: hakios
         run: |
